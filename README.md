@@ -31,11 +31,12 @@ cp config.json.example config.json
   [rs-mcp](https://github.com/Bluefire2/rs-mcp) server and its bearer token. When both are set,
   Gemini can look up Old School RuneScape data (stats, boss kill counts, quests, diaries, gains,
   GE prices and price history) for any player by name, and read OSRS Wiki pages for game
-  knowledge. The endpoint serves public data only. If it can't be reached, the bot answers
+  knowledge. All of it (prompt, tools, cards) lives in `src/osrs/`. The endpoint serves public
+  data only. If it can't be reached, the bot answers
   without these tools. The production token is in the rs-mcp project's Secret Manager as
-  `osrs-mcp-public-api-tokens`. Replies get image cards (`src/cards.ts`): a player's skills tab
+  `osrs-mcp-public-api-tokens`. Replies get image cards (`src/osrs/cards.ts`): a player's skills tab
   (with quest points, diaries, combat achievements, clues and collection log underneath) when
-  their stats are looked up *and* Gemini calls `show_stats_card` (`src/statsCardTool.ts`),
+  their stats are looked up *and* Gemini calls `show_stats_card` (`src/osrs/statsCardTool.ts`),
   which the prompt tells it to do only when someone asks to see their stats or the question is
   about their account as a whole, not for answers that need a couple of levels; and a price
   chart whenever an item's price history is looked up. Skill and
@@ -45,7 +46,7 @@ cp config.json.example config.json
 
   Users can save their RuneScape name by just telling the bot ("set my rsn to Lynx Titan",
   "forget my rsn"), which Gemini does with the `set_my_rsn` / `clear_my_rsn` tools
-  (`src/rsnTool.ts`), or with `--setRsn <name>`, `--getRsn` and `--removeRsn`. Then "what are my
+  (`src/osrs/rsnTool.ts`), or with `--setRsn <name>`, `--getRsn` and `--removeRsn`. Then "what are my
   stats?" works without asking. The tools are bound to the message's author, so nobody can set
   someone else's name. The name is per Discord user, the same in every server and DMs, and
   stored in `serverConfig.json` under `users`. Saved names of the people in the conversation
@@ -107,7 +108,7 @@ npm run test
 
 ## Scripts
 
-- `npm run build` - Compile TypeScript to JavaScript
+- `npm run build` - Compile TypeScript to JavaScript, replacing `dist/` (use this, not bare `tsc`, which leaves stale files behind)
 - `npm start` - Run the compiled bot in regular mode
 - `npm run dev` - Run the bot in development mode (regular mode)
 - `npm run dev:test` - Run the bot in development mode (test mode)

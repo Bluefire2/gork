@@ -4,25 +4,19 @@ import { buildPrompt, MESSAGE_HISTORY_LIMIT } from './prompt';
 import { parseFlags, BotFlags } from './flags';
 import { handleServerConfigCommand } from './commands';
 import { getServerSetting } from './serverConfig';
-import { OsrsTool } from './osrs';
-import { RsnTool } from './rsnTool';
+import { configureOsrs, OsrsConfig, osrsTools, replyCards } from './osrs';
 import { Research } from './research';
 import { PROPOSE_DEEP_RESEARCH, proposalFromArgs, RESEARCH_DECLARATIONS, ResearchTool } from './researchTool';
-import { replyCards } from './cards';
-import { StatsCardTool } from './statsCardTool';
 import { splitMessage } from './split';
 import { newTrace, saveTrace, traced, Trace } from './trace';
 import { BUILD_ID } from './version';
 import * as fs from 'fs';
 import * as path from 'path';
 
-interface Config {
+interface Config extends OsrsConfig {
   token: string;
   test_token: string;
   gemini_api_key: string;
-  // Optional: the rs-mcp public endpoint and its bearer token, for Old School RuneScape lookups
-  osrs_mcp_url?: string;
-  osrs_mcp_token?: string;
 }
 
 // Load configuration
@@ -95,10 +89,7 @@ if (!config.gemini_api_key || config.gemini_api_key === 'YOUR_GEMINI_API_KEY_HER
 const genAI = new GoogleGenAI({ apiKey: config.gemini_api_key });
 
 // Old School RuneScape tools, if configured
-const osrsTool = config.osrs_mcp_url && config.osrs_mcp_token
-  ? new OsrsTool(config.osrs_mcp_url, config.osrs_mcp_token)
-  : null;
-if (!osrsTool) {
+if (!configureOsrs(config)) {
   console.log('OSRS tools disabled: osrs_mcp_url / osrs_mcp_token not set in config.json');
 }
 
@@ -223,15 +214,15 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     .reverse();
   trace.context = { limit: contextLimit, messages: messageHistory.length };
 
-  // OSRS tools, unless the server can't be reached right now
-  const osrs = osrsTool ? await osrsTool.ifAvailable() : null;
+  // OSRS tools: none if they aren't configured or their server can't be reached right now
+  const osrs = await osrsTools(message.author.id);
 
   // Gemini may propose deep research, unless this person or server can't run one right now
   const researchTool = research.offersTool(message) ? new ResearchTool() : null;
 
   // Build the prompt for Gemini with message history
   // Pass the cleaned content (without flags) as an override
-  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs !== null, researchTool !== null);
+  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs.length > 0, researchTool !== null);
 
   // Determine which model to use based on flags
   const model = flags.advanced ? GEMINI_MODEL_ADVANCED : GEMINI_MODEL_REGULAR;
@@ -273,13 +264,9 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     return;
   }
 
-  // The RSN tool (which can only change this author's saved name) and the stats-card tool
-  // (which decides whether the skills card is attached) come with the OSRS tools
   const tools = [
     ...(researchTool ? [traced(researchTool, trace)] : []),
-    ...(osrs
-      ? [traced(osrs, trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
-      : []),
+    ...osrs.map((tool) => traced(tool, trace)),
   ];
 
   // Call Gemini API

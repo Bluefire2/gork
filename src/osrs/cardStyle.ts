@@ -5,7 +5,7 @@ import * as path from 'path';
 // nearest-neighbour so the pixel fonts and icons stay crisp. Icons are from the OSRS Wiki;
 // fonts from RuneStar (CC0).
 
-export const ASSETS = path.join(__dirname, '..', 'assets', 'osrs');
+export const ASSETS = path.join(__dirname, '..', '..', 'assets', 'osrs');
 GlobalFonts.registerFromPath(path.join(ASSETS, 'fonts', 'RuneScape-Plain-12.ttf'), 'RS Plain');
 GlobalFonts.registerFromPath(path.join(ASSETS, 'fonts', 'RuneScape-Bold-12.ttf'), 'RS Bold');
 GlobalFonts.registerFromPath(path.join(ASSETS, 'fonts', 'RuneScape-Plain-11.ttf'), 'RS Small');

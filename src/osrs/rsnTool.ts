@@ -1,6 +1,6 @@
 import { CallableTool, FunctionCall, FunctionDeclaration, Part, Tool } from '@google/genai';
-import { normalizeRsn } from './commands';
-import { getUserRsn, removeUserRsn, setUserRsn } from './serverConfig';
+import { normalizeRsn } from '../commands';
+import { getUserRsn, removeUserRsn, setUserRsn } from '../serverConfig';
 
 const DECLARATIONS: FunctionDeclaration[] = [
   {
