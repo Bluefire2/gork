@@ -1,7 +1,7 @@
 import { CallableTool, FunctionCall, Part, Tool, mcpToTool } from '@google/genai';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BUILD_ID } from './version';
+import { BUILD_ID } from '../version';
 
 // Covers a Cloud Run cold start of the OSRS server.
 const CONNECT_TIMEOUT_MS = 15_000;

@@ -1,5 +1,5 @@
 import { loadImage, Image, SKRSContext2D } from '@napi-rs/canvas';
-import { BUILD_ID } from './version';
+import { BUILD_ID } from '../version';
 import { COLOR, PAD, bevel, card, text, toPng } from './cardStyle';
 import { CARD_W } from './statsCard';
 
