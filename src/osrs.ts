@@ -11,6 +11,15 @@ const RETRY_AFTER_MS = 60_000;
 
 const UNAVAILABLE = 'The Old School RuneScape data service is unavailable right now.';
 
+// What failed, without the error's text: its class, its code (a JSON-RPC code or an HTTP status)
+// and the code of its cause (ECONNREFUSED and the like)
+function failureCodes(error: unknown): string {
+  if (!(error instanceof Error)) return 'error';
+  const code = (error as { code?: unknown }).code;
+  const causeCode = (error as { cause?: { code?: unknown } }).cause?.code;
+  return [error.name, code, causeCode].filter((v) => typeof v === 'string' || typeof v === 'number').join(' ');
+}
+
 interface Connection {
   client: Client;
   tool: CallableTool;
@@ -55,7 +64,16 @@ export class OsrsTool implements CallableTool {
     return (await this.connected()).tool.tool();
   }
 
-  async callTool(calls: FunctionCall[]): Promise<Part[]> {
+  /**
+   * The same tool for a DM. A failed call is then logged by its error codes alone: an MCP or
+   * HTTP error can quote the arguments it was sent, which in a DM come from a private
+   * conversation.
+   */
+  forDm(): CallableTool {
+    return { tool: () => this.tool(), callTool: (calls) => this.callTool(calls, true) };
+  }
+
+  async callTool(calls: FunctionCall[], codesOnly = false): Promise<Part[]> {
     const functionCalls = calls.filter((call) => this.names.has(call.name ?? ''));
     if (functionCalls.length === 0) {
       return [];
@@ -65,7 +83,7 @@ export class OsrsTool implements CallableTool {
       try {
         return await (await connection).tool.callTool(functionCalls);
       } catch (error) {
-        console.error(`OSRS tool call failed (attempt ${attempt}):`, error);
+        console.error(`OSRS tool call failed (attempt ${attempt}):`, codesOnly ? failureCodes(error) : error);
         await this.discard(connection);
       }
     }

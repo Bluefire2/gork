@@ -109,7 +109,9 @@ export function withoutContent(trace: Trace): DmTrace {
     context: trace.context,
     command: trace.command,
     model: trace.model,
-    toolCalls: trace.toolCalls?.map((call) => call.name ?? ''),
+    toolCalls: Array.isArray(trace.toolCalls)
+      ? trace.toolCalls.map((call) => (typeof call?.name === 'string' ? call.name : ''))
+      : undefined,
     toolLimitReached: trace.toolLimitReached,
     cards: trace.cards?.length,
     replies: trace.replies ?? [],
@@ -196,10 +198,14 @@ export async function saveTrace(trace: Trace, dir = TRACE_DIR, max = MAX_TRACES)
   }
 }
 
+// The top-level guild line of a DM's trace as saveTrace writes it, for a file that won't parse
+const DM_GUILD_LINE = /^  "guild": null,?\r?$/m;
+
 /**
  * Rewrites DM traces that an earlier build saved in full into the reduced form, and returns how
- * many it changed. Run at startup. Server traces and DM traces already reduced are left alone.
- * Never throws.
+ * many it changed. A DM trace that can't be read back (cut short by a crash mid-write) still
+ * holds its text and is no use for debugging, so it is deleted. Run at startup. Server traces
+ * and DM traces already reduced are left alone. Never throws.
  */
 export async function reduceStoredDmTraces(dir = TRACE_DIR): Promise<number> {
   let files: string[];
@@ -212,14 +218,24 @@ export async function reduceStoredDmTraces(dir = TRACE_DIR): Promise<number> {
   for (const file of files) {
     if (!/^\d+\.json$/.test(file)) continue;
     const filePath = path.join(dir, file);
+    let text: string | undefined;
     try {
-      const trace = JSON.parse(await fs.readFile(filePath, 'utf-8'));
+      text = await fs.readFile(filePath, 'utf-8');
+      const trace = JSON.parse(text);
       if (trace?.guild !== null || trace.private === true) continue;
       await fs.writeFile(filePath, JSON.stringify(withoutContent(trace), null, 2), { mode: 0o600 });
       reduced++;
     } catch (error) {
-      // The name only: a JSON parse error quotes the text it choked on
-      console.error(`Could not check trace ${file}: ${error instanceof Error ? error.name : 'error'}`);
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') continue; // pruned by saveTrace in the meantime
+      // The error's name or code only: a JSON parse error quotes the text it choked on
+      const why = code ?? (error instanceof Error ? error.name : 'error');
+      if (text !== undefined && DM_GUILD_LINE.test(text)) {
+        const deleted = await fs.rm(filePath, { force: true }).then(() => true, () => false);
+        console.error(`DM trace ${file} could not be reduced (${why}): ${deleted ? 'deleted it' : 'COULD NOT DELETE IT, it still holds the conversation'}`);
+      } else {
+        console.error(`Could not check trace ${file}: ${why}`);
+      }
     }
   }
   return reduced;

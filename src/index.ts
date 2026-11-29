@@ -301,7 +301,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   const tools = [
     ...(researchTool ? [traced(researchTool, trace)] : []),
     ...(osrs
-      ? [traced(osrs, trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
+      ? [traced(message.guild ? osrs : osrs.forDm(), trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
       : []),
   ];
 

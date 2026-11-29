@@ -39,6 +39,9 @@ The external IP is ephemeral; nothing depends on it.
    - `--version` shows the `BUILD_ID` from `src/version.ts` at the deployed commit
    - one normal message and one with `--advanced` both get answers
    - a DM to the bot (no mention) gets an answer
+   - if the change touched traces or logging: after that DM, this prints nothing (it lists DM
+     traces that are not in the reduced form):
+     `sudo grep -rlZ '^  "guild": null' /opt/gork/traces | sudo xargs -0 -r grep -L '"private": true'`
    - if the change touched deep research: `--research <question>` posts a proposal (costs
      nothing until confirmed), and the journal shows `Resuming N deep-research job(s)` if any
      were running during the restart
@@ -63,15 +66,20 @@ the response, which image cards were attached (`cards`; a stats card needs Gemin
 called `show_stats_card`), any error with its stack, and the IDs of the bot's reply messages.
 
 **A DM is private, so its trace holds no text.** It has `"guild": null` and `"private": true`,
-and keeps only: build ID, time and duration, channel, message and author IDs, flags, model, how
-many history messages were used, the *names* of the tools called, whether the tool-call limit was
-reached, how many cards were attached, any error with its stack, the reply IDs, and the lengths
-(`chars`) of the message, prompt and response. The message, prompt, response and tool arguments
-and results are never written. So a DM bug report tells you what the bot did and where it failed,
-not what was said: ask the reporter for the text if you need it. The journal follows the same
-rule: `Tool call: <name> <arguments>` for a server message, `Tool call: <name>` for a DM. Keep
-it that way when adding a field to the trace (`DmTrace` in `src/trace.ts` lists what a DM may
-keep) or a log line: nothing derived from a DM's text goes to disk or to the journal.
+and keeps only: build ID, time and duration, channel and message IDs, the author (tag and ID),
+flags, model, whether a command answered, how many history messages were used, the *names* of
+the tools called, whether the tool-call limit was reached, how many cards were attached, a
+deep-research refusal, any error with its stack, the reply IDs, and the lengths (`chars`) of the
+message, prompt and response. The message, prompt, response and tool arguments and results are
+never written. So a DM bug report tells you what the bot did and where it failed, not what was
+said: ask the reporter for the text if you need it. The journal follows the same rule:
+`Tool call: <name> <arguments>` for a server message, `Tool call: <name>` for a DM, and a failed
+OSRS call in a DM is logged by its error codes alone. Keep it that way when adding a field to the
+trace (`DmTrace` in `src/trace.ts` lists what a DM may keep) or a log line: the bot must not put
+a DM's text, or anything derived from it, on disk or in the journal. The known exceptions: a
+RuneScape name the user asks it to save from a DM goes to `serverConfig.json` like any other,
+and an error's own message, which is kept, can in rare cases quote a fragment. At startup the bot
+reduces any DM trace that an older build saved in full, and deletes one it cannot read.
 
 A bug report is usually a Discord message link,
 `https://discord.com/channels/<guild>/<channel>/<message>` (`@me` in place of the guild for a
