@@ -200,6 +200,8 @@ Logs: `journalctl -u gork -f`
 
 Traces: every message the bot handles (a mention in a server, or a DM) is saved to `traces/<message ID>.json` (gitignored, newest 500 kept): the parsed flags, model, full prompt and history length, tool calls, response, any error, and the IDs of its replies. Useful for bug reports - see AGENTS.md.
 
+DMs are private: the bot stores none of their text. A DM's trace keeps only what is needed to debug a failure (IDs, timing, model, flags, the names of the tools called, text lengths, any error), and the logs name a DM's tool calls without their arguments. The message still goes to Gemini to be answered, and Discord keeps the conversation as it does any DM.
+
 Deep-research runs are in `researchJobs.json` (newest 200 finished kept, running ones always) and their reports in `research/`. Both are written by the bot next to `serverConfig.json`; keep `researchJobs.json` across deploys, or runs in progress at restart are lost.
 
 ## Notes

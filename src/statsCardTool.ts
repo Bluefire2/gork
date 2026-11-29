@@ -45,7 +45,6 @@ export class StatsCardTool implements CallableTool {
     for (const call of functionCalls) {
       if (call.name !== SHOW_STATS_CARD) continue;
       const rsn = String(call.args?.rsn ?? '').trim();
-      console.log(`Stats card tool call: ${JSON.stringify(call.args ?? {})}`);
       // The card is matched up afterwards, so this can't promise one: a lookup that failed or
       // was never made means no image, and the reply text mustn't claim otherwise.
       const response = rsn

@@ -60,9 +60,6 @@ export class OsrsTool implements CallableTool {
     if (functionCalls.length === 0) {
       return [];
     }
-    for (const call of functionCalls) {
-      console.log(`OSRS tool call: ${call.name} ${JSON.stringify(call.args ?? {})}`);
-    }
     for (let attempt = 1; attempt <= 2; attempt++) {
       const connection = this.connected();
       try {

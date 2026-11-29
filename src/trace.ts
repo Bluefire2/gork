@@ -4,8 +4,9 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { BotFlags } from './flags';
 
-// One JSON file per mention the bot handles, named by the mention's message ID, so a bug
-// report only needs a message link. Only the newest MAX_TRACES are kept.
+// One JSON file per message the bot handles (a mention in a server, or a DM), named by the
+// message's ID, so a bug report only needs a message link. Only the newest MAX_TRACES are kept.
+// A DM is stored in a reduced form with none of its text: see DmTrace.
 export const TRACE_DIR = path.join(__dirname, '..', 'traces');
 const MAX_TRACES = 500;
 
@@ -58,6 +59,65 @@ export interface ResearchTrace {
   refused?: string;
 }
 
+/**
+ * What is stored for a DM: enough to see what the bot did and where it failed, and nothing that
+ * either side wrote. A DM is a private conversation, so its text, the prompt (which also holds
+ * the earlier messages), the answer, and the tool arguments and results never reach the disk.
+ * This is a list of what to keep, not of what to drop, so a field added to Trace later stays out
+ * of DM traces until someone adds it here.
+ */
+export interface DmTrace {
+  build: string;
+  time: string;
+  durationMs?: number;
+  guild: null;
+  // Marks the reduced form
+  private: true;
+  channel: string;
+  message: string;
+  author: string;
+  // Lengths in characters, in place of the text
+  chars: { content: number; prompt?: number; response?: number };
+  flags?: BotFlags;
+  context?: { limit: number; messages: number };
+  command?: boolean;
+  model?: string;
+  // Tool names in the order they ran
+  toolCalls?: string[];
+  toolLimitReached?: boolean;
+  // How many image cards were attached (their file names can hold a player or item name)
+  cards?: number;
+  replies: string[];
+  error?: string;
+  // Deep research is refused in a DM, so the reason is all there can be
+  research?: { refused: string };
+}
+
+/** The reduced form of a DM's trace. Also given traces read back from disk, so nothing is assumed present. */
+export function withoutContent(trace: Trace): DmTrace {
+  return {
+    build: trace.build,
+    time: trace.time,
+    durationMs: trace.durationMs,
+    guild: null,
+    private: true,
+    channel: trace.channel,
+    message: trace.message,
+    author: trace.author,
+    chars: { content: trace.content?.length ?? 0, prompt: trace.prompt?.length, response: trace.response?.length },
+    flags: trace.flags,
+    context: trace.context,
+    command: trace.command,
+    model: trace.model,
+    toolCalls: trace.toolCalls?.map((call) => call.name ?? ''),
+    toolLimitReached: trace.toolLimitReached,
+    cards: trace.cards?.length,
+    replies: trace.replies ?? [],
+    error: trace.error,
+    research: trace.research?.refused ? { refused: trace.research.refused } : undefined,
+  };
+}
+
 export function newTrace(message: Message, build: string): Trace {
   return {
     build,
@@ -85,7 +145,9 @@ function truncated(value: unknown): unknown {
 
 /**
  * Wraps a tool so each call it answers is added to the trace as it happens, so the calls made
- * before a failed Gemini request are still recorded.
+ * before a failed Gemini request are still recorded. Also the one place tool calls are logged:
+ * with their arguments for a server message, by name alone for a DM, whose arguments come from a
+ * private conversation.
  */
 export function traced(tool: CallableTool, trace: Trace): CallableTool {
   return {
@@ -99,6 +161,7 @@ export function traced(tool: CallableTool, trace: Trace): CallableTool {
         if (!response) continue;
         const i = unmatched.findIndex((c) => (response.id ? c.id === response.id : c.name === response.name));
         const call = i >= 0 ? unmatched.splice(i, 1)[0] : undefined;
+        console.log(`Tool call: ${response.name}${trace.guild === null ? '' : ` ${JSON.stringify(call?.args ?? {})}`}`);
         (trace.toolCalls ??= []).push({
           name: response.name,
           args: truncated(call?.args),
@@ -111,13 +174,14 @@ export function traced(tool: CallableTool, trace: Trace): CallableTool {
 }
 
 /**
- * Writes the trace and deletes the oldest ones beyond the limit. Never throws: a trace that
- * can't be saved must not affect the reply.
+ * Writes the trace (a DM's in its reduced form) and deletes the oldest ones beyond the limit.
+ * Never throws: a trace that can't be saved must not affect the reply.
  */
 export async function saveTrace(trace: Trace, dir = TRACE_DIR, max = MAX_TRACES): Promise<void> {
   try {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    await fs.writeFile(path.join(dir, `${trace.message}.json`), JSON.stringify(trace, null, 2), { mode: 0o600 });
+    const stored = trace.guild === null ? withoutContent(trace) : trace;
+    await fs.writeFile(path.join(dir, `${trace.message}.json`), JSON.stringify(stored, null, 2), { mode: 0o600 });
 
     // Message IDs are snowflakes, which sort by creation time
     const ids = (await fs.readdir(dir))
@@ -130,4 +194,33 @@ export async function saveTrace(trace: Trace, dir = TRACE_DIR, max = MAX_TRACES)
   } catch (error) {
     console.error('Could not save trace:', error);
   }
+}
+
+/**
+ * Rewrites DM traces that an earlier build saved in full into the reduced form, and returns how
+ * many it changed. Run at startup. Server traces and DM traces already reduced are left alone.
+ * Never throws.
+ */
+export async function reduceStoredDmTraces(dir = TRACE_DIR): Promise<number> {
+  let files: string[];
+  try {
+    files = await fs.readdir(dir);
+  } catch {
+    return 0; // no traces yet
+  }
+  let reduced = 0;
+  for (const file of files) {
+    if (!/^\d+\.json$/.test(file)) continue;
+    const filePath = path.join(dir, file);
+    try {
+      const trace = JSON.parse(await fs.readFile(filePath, 'utf-8'));
+      if (trace?.guild !== null || trace.private === true) continue;
+      await fs.writeFile(filePath, JSON.stringify(withoutContent(trace), null, 2), { mode: 0o600 });
+      reduced++;
+    } catch (error) {
+      // The name only: a JSON parse error quotes the text it choked on
+      console.error(`Could not check trace ${file}: ${error instanceof Error ? error.name : 'error'}`);
+    }
+  }
+  return reduced;
 }
