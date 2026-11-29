@@ -108,7 +108,7 @@ npm run test
 
 ## Scripts
 
-- `npm run build` - Compile TypeScript to JavaScript
+- `npm run build` - Compile TypeScript to JavaScript, replacing `dist/` (use this, not bare `tsc`, which leaves stale files behind)
 - `npm start` - Run the compiled bot in regular mode
 - `npm run dev` - Run the bot in development mode (regular mode)
 - `npm run dev:test` - Run the bot in development mode (test mode)
