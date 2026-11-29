@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Events, Message, MessageReplyOptions, OmitPartialGroupDMChannel } from 'discord.js';
+import { ChannelType, Client, GatewayIntentBits, Events, Message, MessageReplyOptions, OmitPartialGroupDMChannel, Partials } from 'discord.js';
 import { FunctionCallingConfigMode, GoogleGenAI } from '@google/genai';
 import { buildPrompt, MESSAGE_HISTORY_LIMIT } from './prompt';
 import { parseFlags, BotFlags } from './flags';
@@ -120,8 +120,15 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.DirectMessages,
     GatewayIntentBits.MessageContent,
   ],
+  // A DM channel is only cached once the bot has opened or fetched it, so without this partial
+  // discord.js drops the messageCreate event of nearly every DM. It also applies to servers: a
+  // message in a guild channel the bot never saw created (a thread started during a gateway gap)
+  // used to be dropped and is now delivered with a skeletal channel object, which is enough for
+  // replying and fetching history.
+  partials: [Partials.Channel],
 });
 
 // Deep-research proposals, confirmations and background runs
@@ -141,13 +148,18 @@ client.once(Events.ClientReady, async () => {
   }
 });
 
-// Respond to messages that mention/tag the bot
+// Respond to messages that mention/tag the bot in a server, and to every message in a DM
 client.on('messageCreate', async (message) => {
-  // Ignore messages from bots
-  if (message.author.bot) return;
+  // Ignore messages from bots, and system messages (pins, joins), which nobody wrote to the bot
+  if (message.author.bot || message.system) return;
 
-  // Check if the bot is mentioned in the message
-  if (!message.mentions.has(client.user!)) return;
+  // In a server the bot answers only when mentioned; a DM is always addressed to it. The
+  // DirectMessages intent also delivers group DMs, where a partial channel can't even be sent to.
+  if (message.guild) {
+    if (!message.mentions.has(client.user!)) return;
+  } else if (message.channel.type !== ChannelType.DM) {
+    return;
+  }
 
   // Everything the bot saw and did for this message, saved for bug reports
   const trace = newTrace(message, BUILD_ID);
@@ -155,8 +167,11 @@ client.on('messageCreate', async (message) => {
   try {
     await handleMention(message, trace);
   } catch (error) {
-    console.error('Error handling message:', error);
+    // Log the stack, not the error object: a DiscordAPIError carries the request body, which is
+    // the bot's whole reply (in a DM, part of a private conversation), and the journal is more
+    // widely readable than the traces
     trace.error = error instanceof Error ? error.stack ?? error.message : String(error);
+    console.error('Error handling message:', trace.error);
     await message.reply('Sorry, I encountered an error while processing your request.').catch(() => {});
   } finally {
     trace.durationMs = Date.now() - started;
@@ -170,14 +185,16 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     trace.replies.push((await message.reply(options)).id);
   };
 
-  // Extract the message content, removing the bot mention
+  // Extract the message content, removing the bot mention (there isn't one in a DM, usually)
   const rawMessageContent = message.content
     .replace(new RegExp(`<@!?${client.user?.id}>`, 'g'), '')
     .trim();
 
-  // If there's no message after the mention, send a default response
+  // If there's no message after the mention, send a default response. A message with no text at
+  // all (possible in a DM, or when replying to the bot) is an attachment, sticker or forwarded
+  // message, which the bot can't read.
   if (!rawMessageContent) {
-    await reply('Hello! How can I help you?');
+    await reply(message.content.trim() ? 'Hello! How can I help you?' : "I can only read text. What would you like to ask?");
     return;
   }
 
@@ -217,9 +234,10 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   });
 
   // Convert to array and reverse to get chronological order (oldest to newest)
-  // Exclude the current message and bot's own messages from history
+  // Exclude the current message, other bots' messages and system messages (pin and join
+  // notices, which have no text and would show up as blank lines) from history
   const messageHistory = Array.from(previousMessages.values())
-    .filter(msg => !msg.author.bot || msg.author.id === client.user?.id)
+    .filter(msg => !msg.system && (!msg.author.bot || msg.author.id === client.user?.id))
     .reverse();
   trace.context = { limit: contextLimit, messages: messageHistory.length };
 

@@ -455,7 +455,9 @@ export class Research {
         if (job.deliverTo === 'dm') await this.dm(job, text);
       }
     } catch (error) {
-      console.error(`Deep research ${job.interactionId}: could not deliver:`, error);
+      // The stack, not the error object: a DiscordAPIError carries the request body, which here
+      // is the report itself
+      console.error(`Deep research ${job.interactionId}: could not deliver:`, error instanceof Error ? error.stack ?? error.message : String(error));
       job.error = `${job.error ? `${job.error}; ` : ''}delivery failed: ${errorMessage(error)}`;
     }
     this.save();
