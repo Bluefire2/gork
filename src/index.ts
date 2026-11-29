@@ -167,8 +167,11 @@ client.on('messageCreate', async (message) => {
   try {
     await handleMention(message, trace);
   } catch (error) {
-    console.error('Error handling message:', error);
+    // Log the stack, not the error object: a DiscordAPIError carries the request body, which is
+    // the bot's whole reply (in a DM, part of a private conversation), and the journal is more
+    // widely readable than the traces
     trace.error = error instanceof Error ? error.stack ?? error.message : String(error);
+    console.error('Error handling message:', trace.error);
     await message.reply('Sorry, I encountered an error while processing your request.').catch(() => {});
   } finally {
     trace.durationMs = Date.now() - started;
@@ -231,9 +234,10 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   });
 
   // Convert to array and reverse to get chronological order (oldest to newest)
-  // Exclude the current message and bot's own messages from history
+  // Exclude the current message, other bots' messages and system messages (pin and join
+  // notices, which have no text and would show up as blank lines) from history
   const messageHistory = Array.from(previousMessages.values())
-    .filter(msg => !msg.author.bot || msg.author.id === client.user?.id)
+    .filter(msg => !msg.system && (!msg.author.bot || msg.author.id === client.user?.id))
     .reverse();
   trace.context = { limit: contextLimit, messages: messageHistory.length };
 
