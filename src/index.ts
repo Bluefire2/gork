@@ -11,7 +11,7 @@ import { PROPOSE_DEEP_RESEARCH, proposalFromArgs, RESEARCH_DECLARATIONS, Researc
 import { replyCards } from './cards';
 import { StatsCardTool } from './statsCardTool';
 import { splitMessage } from './split';
-import { newTrace, saveTrace, traced, Trace } from './trace';
+import { newTrace, reduceStoredDmTraces, saveTrace, traced, Trace } from './trace';
 import { BUILD_ID } from './version';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -138,6 +138,11 @@ const research = new Research(client, genAI);
 client.once(Events.ClientReady, async () => {
   console.log(`Bot is ready! Running in ${isTestMode ? 'TEST' : 'REGULAR'} mode`);
   console.log(`Logged in as ${client.user?.tag}`);
+
+  // DM traces from a build that stored the conversation are cut down to what is stored now
+  void reduceStoredDmTraces().then((reduced) => {
+    if (reduced > 0) console.log(`Removed the conversation text from ${reduced} stored DM trace(s)`);
+  });
 
   // Runs that were in progress when the bot last stopped
   research.resume();
@@ -296,7 +301,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   const tools = [
     ...(researchTool ? [traced(researchTool, trace)] : []),
     ...(osrs
-      ? [traced(osrs, trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
+      ? [traced(message.guild ? osrs : osrs.forDm(), trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
       : []),
   ];
 

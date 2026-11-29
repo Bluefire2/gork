@@ -74,7 +74,6 @@ export class ResearchTool implements CallableTool {
     for (const call of functionCalls) {
       if (call.name !== PROPOSE_DEEP_RESEARCH) continue;
       const proposal = proposalFromArgs(call.args);
-      console.log(`Research tool call: ${JSON.stringify(call.args ?? {})}`);
       let response: Record<string, string>;
       if (proposal) {
         this.proposal = proposal;

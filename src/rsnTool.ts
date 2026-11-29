@@ -39,7 +39,6 @@ export class RsnTool implements CallableTool {
     for (const call of functionCalls) {
       const response = this.run(call);
       if (response) {
-        console.log(`RSN tool call: ${call.name} ${JSON.stringify(call.args ?? {})}`);
         parts.push({ functionResponse: { id: call.id, name: call.name, response } });
       }
     }

@@ -76,9 +76,10 @@ export async function replyCards(history: Content[] | undefined): Promise<Attach
     }
   }
 
-  for (const key of asked) {
-    if (!found.has(key)) console.log(`Card asked for but no matching lookup result: ${key}`);
-  }
+  // A count, not the names: they come from the conversation, which for a DM is private. The tool
+  // call log and the trace say which player a server message asked about.
+  const unmatched = [...asked].filter((key) => !found.has(key)).length;
+  if (unmatched > 0) console.log(`Card asked for but no matching lookup result: ${unmatched}`);
   const wanted = [...found.entries()].filter(([key, { kind }]) => !kind.askedWith || asked.has(key));
   const cards: AttachmentBuilder[] = [];
   for (const [, { kind, value }] of wanted.slice(0, MAX_CARDS)) {
