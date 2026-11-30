@@ -5,6 +5,9 @@ import { parseFlags, BotFlags } from './flags';
 import { handleServerConfigCommand } from './commands';
 import { getServerSetting } from './serverConfig';
 import { OsrsTool } from './osrs';
+import { OsrsLinkClient } from './osrsLink';
+import { handleLinkCommand } from './linkCommands';
+import { BankTool } from './bankTool';
 import { RsnTool } from './rsnTool';
 import { Research } from './research';
 import { PROPOSE_DEEP_RESEARCH, proposalFromArgs, RESEARCH_DECLARATIONS, ResearchTool } from './researchTool';
@@ -23,6 +26,10 @@ interface Config {
   // Optional: the rs-mcp public endpoint and its bearer token, for Old School RuneScape lookups
   osrs_mcp_url?: string;
   osrs_mcp_token?: string;
+  // Optional: rs-mcp's bot routes (<rs-mcp URL>/bot) and their own token, for users linking
+  // their RuneLite client and asking about their own bank and gear
+  osrs_bot_url?: string;
+  osrs_bot_token?: string;
 }
 
 // Load configuration
@@ -100,6 +107,14 @@ const osrsTool = config.osrs_mcp_url && config.osrs_mcp_token
   : null;
 if (!osrsTool) {
   console.log('OSRS tools disabled: osrs_mcp_url / osrs_mcp_token not set in config.json');
+}
+
+// Linking a user's RuneLite client and reading their own bank and gear, if configured
+const osrsLinks = config.osrs_bot_url && config.osrs_bot_token
+  ? new OsrsLinkClient(config.osrs_bot_url, config.osrs_bot_token)
+  : null;
+if (!osrsLinks) {
+  console.log('OSRS account linking disabled: osrs_bot_url / osrs_bot_token not set in config.json');
 }
 
 // Upper bound on rounds of tool calls per reply. Wiki pages are read a section at a time, so
@@ -216,6 +231,20 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     return;
   }
 
+  // --link, --unlink, --linkStatus. After the commands above, so a personality text that
+  // mentions one of them still gets set. --link answers by DM itself: its answer holds the
+  // user's upload token, which must not reach a channel or the trace.
+  const linkResult = await handleLinkCommand(message, rawMessageContent, osrsLinks);
+  if (linkResult.handled) {
+    trace.command = true;
+    trace.response = linkResult.response;
+    trace.replies.push(...(linkResult.replies ?? []));
+    if (!linkResult.sent) {
+      await reply(linkResult.response || 'Command processed.');
+    }
+    return;
+  }
+
   // If there's no content after removing flags, send a default response
   if (!userMessageContent) {
     await reply('Hello! How can I help you?');
@@ -254,7 +283,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
 
   // Build the prompt for Gemini with message history
   // Pass the cleaned content (without flags) as an override
-  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs !== null, researchTool !== null);
+  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs !== null, researchTool !== null, osrsLinks !== null);
 
   // Determine which model to use based on flags
   const model = flags.advanced ? GEMINI_MODEL_ADVANCED : GEMINI_MODEL_REGULAR;
@@ -303,6 +332,9 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     ...(osrs
       ? [traced(message.guild ? osrs : osrs.forDm(), trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
       : []),
+    // The author's own bank and gear, and only theirs: the tool is bound to their Discord ID.
+    // What it returns stays out of the trace.
+    ...(osrsLinks ? [traced(new BankTool(message.author.id, osrsLinks), trace, { privateResults: true })] : []),
   ];
 
   // Call Gemini API

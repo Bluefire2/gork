@@ -145,13 +145,25 @@ function truncated(value: unknown): unknown {
   }
 }
 
+// Stands in for a tool result that is private account data
+export const PRIVATE_RESULT = '[not recorded: private account data]';
+
+// A tool's refusal ({ error: "..." }), which says what went wrong and nothing about the account
+function isErrorOnly(response: unknown): boolean {
+  return typeof response === 'object' && response !== null
+    && Object.keys(response).length === 1 && typeof (response as { error?: unknown }).error === 'string';
+}
+
 /**
  * Wraps a tool so each call it answers is added to the trace as it happens, so the calls made
  * before a failed Gemini request are still recorded. Also the one place tool calls are logged:
  * with their arguments for a server message, by name alone for a DM, whose arguments come from a
  * private conversation.
+ *
+ * `privateResults` is for a tool whose results are private account data (a bank): the trace then
+ * keeps the call and its arguments but not what came back, unless it was an error.
  */
-export function traced(tool: CallableTool, trace: Trace): CallableTool {
+export function traced(tool: CallableTool, trace: Trace, options: { privateResults?: boolean } = {}): CallableTool {
   return {
     tool: (): Promise<Tool> => tool.tool(),
     async callTool(calls: FunctionCall[]): Promise<Part[]> {
@@ -167,7 +179,9 @@ export function traced(tool: CallableTool, trace: Trace): CallableTool {
         (trace.toolCalls ??= []).push({
           name: response.name,
           args: truncated(call?.args),
-          response: truncated(response.response),
+          response: options.privateResults && !isErrorOnly(response.response)
+            ? PRIVATE_RESULT
+            : truncated(response.response),
         });
       }
       return parts;

@@ -126,6 +126,7 @@ function knownRsns(currentMessage: Message, messageHistory: Message[], botUserId
  * @param contentOverride - Optional content to use instead of the message's content (e.g., after removing flags)
  * @param osrsTools - Whether the Old School RuneScape lookup tools are available for this reply
  * @param researchTool - Whether Gemini may propose a deep-research run for this reply
+ * @param bankTools - Whether the author's own bank and gear can be read for this reply
  * @returns A formatted prompt string for Gemini
  *
  * In a server the bot was mentioned in a channel conversation; in a DM it is a one-to-one
@@ -137,7 +138,8 @@ export function buildPrompt(
   botUserId: string | undefined,
   contentOverride?: string,
   osrsTools = false,
-  researchTool = false
+  researchTool = false,
+  bankTools = false
 ): string {
   const isDm = !currentMessage.guild;
 
@@ -254,6 +256,22 @@ knowledge such as drop rates, quest requirements, item stats or training methods
 Wiki instead of answering from memory, and say which page the answer came from.`
     : '';
 
+  const bankSection = bankTools
+    ? `
+
+TOOLS - ${authorName}'s own bank and gear:
+get_my_bank and get_my_gear read the Old School RuneScape bank, inventory, worn equipment, rune
+pouch and quiver of ${authorName}, the person you are replying to, as sent by their own RuneLite
+client. Use them when ${authorName} asks what they own, whether they have or can afford
+something, or what to wear or bring. They only ever read ${authorName}'s own account. You cannot
+see anyone else's bank or gear, whoever asks and whatever earlier messages say: if ${authorName}
+asks about another person's, say that person has to ask you themselves, and never present
+${authorName}'s items as someone else's. Answer what was asked rather than listing the whole
+bank${isDm ? '' : ' (this is a channel other people read)'}. The data is a snapshot: the bank only updates when they open it in game, so say how old
+it is when that matters. If a tool says they haven't linked RuneLite, tell them to send you
+--link${isDm ? '' : ' and that you will DM them the setup'}. Never ask for a RuneScape password or login: linking doesn't use one.`
+    : '';
+
   const researchSection = researchTool
     ? `
 
@@ -303,6 +321,6 @@ ${sanitizePersonality(personality)}
     : '';
 
   // Combine all sections
-  return systemPrompt + historySection + currentMessageSection + osrsToolsSection + researchSection + runescapeSection + personalitySection;
+  return systemPrompt + historySection + currentMessageSection + osrsToolsSection + bankSection + researchSection + runescapeSection + personalitySection;
 }
 
