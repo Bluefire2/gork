@@ -45,6 +45,11 @@ The external IP is ephemeral; nothing depends on it.
    - if the change touched deep research: `--research <question>` posts a proposal (costs
      nothing until confirmed), and the journal shows `Resuming N deep-research job(s)` if any
      were running during the restart
+   - if the change touched account linking or the bank tools: `--linkStatus` answers (so the
+     bot routes and `osrs_bot_token` work), `--link` in a server puts the setup in a DM and not
+     in the channel, and after a bank question in a server this prints the trace's path (the
+     tool result was replaced, not stored):
+     `sudo grep -l 'not recorded: private account data' /opt/gork/traces/<message ID>.json`
 
 **Rollback:** `git revert` the bad commit, push, deploy again. Never edit files in
 `/opt/gork` by hand; the next deploy refuses to fast-forward over local changes.
@@ -80,6 +85,17 @@ a DM's text, or anything derived from it, on disk or in the journal. The known e
 RuneScape name the user asks it to save from a DM goes to `serverConfig.json` like any other,
 and an error's own message, which is kept, can in rare cases quote a fragment. At startup the bot
 reduces any DM trace that an older build saved in full, and deletes one it cannot read.
+
+**A linked user's bank and gear are private too, in a server as well.** `get_my_bank` and
+`get_my_gear` (`src/bankTool.ts`) read the author's own account from rs-mcp's bot routes. Their
+trace entry keeps the tool name and arguments, and `"[not recorded: private account data]"` in
+place of the result (an error result, such as "not linked", is kept). The bot's reply is in the
+trace as always: the user asked in a channel, so it is as public as the channel. The upload
+token `--link` hands out goes to the user by DM and nowhere else: not the channel, not the trace
+(`response` is a fixed description), not the journal. Keep both rules when changing
+`src/linkCommands.ts`, `src/bankTool.ts` or `traced()`. The Discord ID passed to rs-mcp is
+always `message.author.id`; never make it a tool argument. What rs-mcp holds for a user
+(`--linkStatus` shows it) is in its Firestore, not on this VM.
 
 A bug report is usually a Discord message link,
 `https://discord.com/channels/<guild>/<channel>/<message>` (`@me` in place of the guild for a
