@@ -53,27 +53,29 @@ export interface Trace {
 }
 
 /**
- * Tokens of the last Gemini request for a reply. Each round of tool calls is a request of its
- * own that resends everything before it, and the SDK reports only the last, so a reply that used
- * tools cost more than this.
+ * Tokens of all the Gemini requests for a reply together. Each round of tool calls is a request
+ * of its own that resends everything before it. A deep-research run itself is not included.
  */
 export interface TokenUsage {
-  prompt?: number;
-  // The part of the prompt that was images
-  images?: number;
-  output?: number;
-  thoughts?: number;
+  requests: number;
+  prompt: number;
+  // The parts of the prompt that were images, and that Gemini had cached (billed at less)
+  images: number;
+  cached: number;
+  output: number;
+  thoughts: number;
 }
 
-export function tokenUsage(response: GenerateContentResponse): TokenUsage | undefined {
+/** Adds a request's tokens to the trace, as it happens, so they are kept if a later one fails. */
+export function addTokens(trace: Trace, response: GenerateContentResponse): void {
   const usage = response.usageMetadata;
-  if (!usage) return undefined;
-  return {
-    prompt: usage.promptTokenCount,
-    images: usage.promptTokensDetails?.find((d) => d.modality === 'IMAGE')?.tokenCount,
-    output: usage.candidatesTokenCount,
-    thoughts: usage.thoughtsTokenCount,
-  };
+  const total = (trace.tokens ??= { requests: 0, prompt: 0, images: 0, cached: 0, output: 0, thoughts: 0 });
+  total.requests += 1;
+  total.prompt += usage?.promptTokenCount ?? 0;
+  total.images += usage?.promptTokensDetails?.find((d) => d.modality === 'IMAGE')?.tokenCount ?? 0;
+  total.cached += usage?.cachedContentTokenCount ?? 0;
+  total.output += usage?.candidatesTokenCount ?? 0;
+  total.thoughts += usage?.thoughtsTokenCount ?? 0;
 }
 
 export interface ResearchTrace {

@@ -65,7 +65,7 @@ includes the channel history as the bot saw it) and how many history messages it
 tool call as it ran (so calls before a failed Gemini request are kept) with long strings truncated,
 whether the tool-call limit was reached,
 the images in the conversation and which were sent to Gemini and why (`images`; never the image
-itself), the token counts of the last Gemini request (`tokens`; earlier tool rounds are extra),
+itself), the token counts of all its Gemini requests together (`tokens`),
 the response, which image cards were attached (`cards`; a stats card needs Gemini to have
 called `show_stats_card`), any error with its stack, and the IDs of the bot's reply messages.
 

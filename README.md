@@ -67,7 +67,9 @@ the prompt, and is not downloaded; Gemini can open one with the `view_image` too
 depends on it, at most 2 per reply. Large images are fetched scaled down by Discord's media proxy.
 An image costs about 1,100 prompt tokens each time it is sent (measured 2026-12), and it is sent
 again with every later round of tool calls in the same reply. GIFs, stickers, forwarded messages
-and link previews are not supported, and gork's own cards are skipped unless replied to.
+and link previews are not supported, and gork's own cards are skipped unless
+replied to: then they are sent if the reply has no text (or uses `--research`), and otherwise
+left for Gemini to open.
 
 **Deep research:** for questions that deserve a proper multi-source investigation, gork can hand
 them to Gemini's Deep Research agent, which takes 5–20 minutes and sends the report by DM

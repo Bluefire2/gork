@@ -269,8 +269,8 @@ Wiki instead of answering from memory, and say which page the answer came from.`
     ? `
 
 IMAGES:
-"[image N: file name]" after a message marks an image posted with it. The images in the message
-you are answering, and in the message it replies to, are attached below with their numbers.${
+"[image N: file name]" after a message marks an image posted with it.${
+  images.hasDirect ? ' The ones\nyou were given are attached below, labelled with their numbers.' : ''}${
   viewImageTool
     ? `
 You have not seen any of the others. If your answer depends on what one shows, open it with

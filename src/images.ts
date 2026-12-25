@@ -35,6 +35,8 @@ interface ChatImage {
   author: string;
   name: string;
   url: string;
+  // In the message replied to
+  repliedTo: boolean;
   // Set for the images sent with the prompt
   direct?: 'message' | 'reply';
 }
@@ -70,19 +72,29 @@ export class ConversationImages {
    * @param repliedTo - The message it replies to, if any
    * @param history - The earlier messages in the prompt, oldest first
    * @param botUserId - The bot's own ID: its cards are left out, unless replied to
+   * @param sendOwnCards - Whether the bot's cards in the message replied to are sent, rather than
+   *   left as markers
    */
-  constructor(message: Message, repliedTo: Message | null, history: Message[], botUserId: string | undefined) {
+  constructor(
+    message: Message,
+    repliedTo: Message | null,
+    history: Message[],
+    botUserId: string | undefined,
+    sendOwnCards: boolean
+  ) {
     for (const msg of [...history, message]) {
       const source = msg.id === message.id ? 'message' : msg.id === repliedTo?.id ? 'reply' : undefined;
-      if (!source && msg.author.id === botUserId) continue;
+      const own = msg.author.id === botUserId;
+      if (!source && own) continue;
       for (const attachment of imageAttachments(msg)) {
         this.images.push({
           number: this.images.length + 1,
           messageId: msg.id,
-          author: msg.author.id === botUserId ? 'you' : msg.author.username,
+          author: own ? 'you' : msg.author.username,
           name: cleanName(attachment.name),
           url: imageUrl(attachment),
-          direct: source,
+          repliedTo: source === 'reply',
+          direct: own && !sendOwnCards ? undefined : source,
         });
       }
     }
@@ -98,6 +110,11 @@ export class ConversationImages {
     return this.images.length;
   }
 
+  /** Whether any image is sent with the prompt. */
+  get hasDirect(): boolean {
+    return this.images.some((i) => i.direct);
+  }
+
   /** Whether any image was left out of the prompt. */
   get hasUnsent(): boolean {
     return this.images.some((i) => !i.direct);
@@ -107,11 +124,14 @@ export class ConversationImages {
     return this.images.find((i) => i.number === number);
   }
 
-  /** The markers for a message's images, to follow its text: " [image 2: cat.png]" */
+  /**
+   * The markers for a message's images, to follow its text: " [image 2: cat.png]". One that was
+   * replied to but not sent says so, since nothing else tells Gemini what the reply is to.
+   */
   markers(messageId: string): string {
     return this.images
       .filter((i) => i.messageId === messageId)
-      .map((i) => ` [image ${i.number}: ${i.name}]`)
+      .map((i) => ` [image ${i.number}: ${i.name}]${i.repliedTo && !i.direct ? ' (in the message they are replying to)' : ''}`)
       .join('');
   }
 

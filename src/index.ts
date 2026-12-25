@@ -12,7 +12,8 @@ import { replyCards } from './cards';
 import { StatsCardTool } from './statsCardTool';
 import { ConversationImages, fetchRepliedTo, hasImages, ViewImageTool } from './images';
 import { splitMessage } from './split';
-import { newTrace, reduceStoredDmTraces, saveTrace, tokenUsage, traced, Trace } from './trace';
+import { generateAnswer } from './generate';
+import { newTrace, reduceStoredDmTraces, addTokens, saveTrace, traced, Trace } from './trace';
 import { BUILD_ID } from './version';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -103,12 +104,6 @@ if (!osrsTool) {
   console.log('OSRS tools disabled: osrs_mcp_url / osrs_mcp_token not set in config.json');
 }
 
-// Upper bound on rounds of tool calls per reply. Wiki pages are read a section at a time, so
-// research questions take several. Past this, Gemini answers with what it has.
-const MAX_TOOL_CALLS = 10;
-// Sent after the last round's results. Turning function calling off alone isn't enough: the
-// model still asks for another tool, with no text.
-const OUT_OF_TOOL_CALLS = 'You have no tool calls left. Answer now with what you have found, and say what you could not look up.';
 // Appended to the prompt for --research, where the only allowed move is the proposal tool
 const RESEARCH_BRIEF_INSTRUCTION =
   'The user asked for deep research with --research. Do not answer their question. Call ' +
@@ -253,7 +248,10 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
 
   // Images in this message and the one it replies to go with the prompt. The others are only
   // markers in it, and cost nothing unless Gemini opens one (--research allows no other tool).
-  const images = new ConversationImages(message, repliedTo, messageHistory, client.user?.id);
+  // Replying to one of the bot's own cards often just continues the chat, so a card is sent only
+  // if the message has no text of its own, or for --research, where Gemini couldn't open it.
+  const sendOwnCards = !userMessageContent || flags.research;
+  const images = new ConversationImages(message, repliedTo, messageHistory, client.user?.id, sendOwnCards);
   const canViewImages = images.hasUnsent && !flags.research;
   if (images.count > 0) trace.images = { inConversation: images.count, sent: [] };
 
@@ -296,7 +294,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
         automaticFunctionCalling: { disable: true },
       },
     });
-    trace.tokens = tokenUsage(response);
+    addTokens(trace, response);
     const call = response.functionCalls?.find((c) => c.name === PROPOSE_DEEP_RESEARCH);
     trace.toolCalls = [{ name: PROPOSE_DEEP_RESEARCH, args: call?.args }];
     const proposal = call ? proposalFromArgs(call.args) : null;
@@ -311,53 +309,23 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   // The RSN tool (which can only change this author's saved name) and the stats-card tool
   // (which decides whether the skills card is attached) come with the OSRS tools
   const tools = [
-    ...(canViewImages && trace.images ? [traced(new ViewImageTool(images, trace.images.sent), trace)] : []),
     ...(researchTool ? [traced(researchTool, trace)] : []),
     ...(osrs
       ? [traced(message.guild ? osrs : osrs.forDm(), trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
       : []),
+    // Last, because it comes and goes with the conversation's images: the tools before it then
+    // stay the same start of the request, which is what Gemini can cache
+    ...(canViewImages && trace.images ? [traced(new ViewImageTool(images, trace.images.sent), trace)] : []),
   ];
 
   const promptParts: Part[] = [{ text: prompt }, ...await images.directParts(trace.images?.sent ?? [])];
 
-  // Call Gemini API
-  const response = await genAI.models.generateContent({
-    model: model,
-    contents: promptParts,
-    config: tools.length > 0 ? { tools, automaticFunctionCalling: { maximumRemoteCalls: MAX_TOOL_CALLS } } : undefined,
-  });
-  trace.tokens = tokenUsage(response);
-  const history = response.automaticFunctionCallingHistory;
-
-  // Gemini proposed deep research: ask the user to confirm instead of posting an answer
+  // Gemini may propose deep research, which ends the exchange: the user is asked to confirm instead
+  // of getting an answer
+  const { text, history } = await generateAnswer(genAI, model, promptParts, tools, trace, () => !!researchTool?.proposal);
   if (researchTool?.proposal) {
     await research.propose(message, researchTool.proposal, flags, trace);
     return;
-  }
-
-  // If Gemini was still calling tools when the rounds ran out, the SDK returns that last call
-  // (already run, its result never sent back) and there is no text. Send the results and ask
-  // for an answer with tools off.
-  let text: string | undefined;
-  if (tools.length > 0 && response.functionCalls?.length) {
-    console.log(`Tool call limit (${MAX_TOOL_CALLS}) reached; asking for an answer without tools`);
-    trace.toolLimitReached = true;
-    const final = await genAI.models.generateContent({
-      model: model,
-      contents: [
-        ...(history ?? [{ role: 'user', parts: promptParts }]),
-        { role: 'user', parts: [{ text: OUT_OF_TOOL_CALLS }] },
-      ],
-      config: {
-        tools,
-        toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } },
-        automaticFunctionCalling: { disable: true },
-      },
-    });
-    trace.tokens = tokenUsage(final);
-    text = final.text;
-  } else {
-    text = response.text;
   }
   trace.response = text;
 
