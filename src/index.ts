@@ -1,5 +1,5 @@
 import { ChannelType, Client, GatewayIntentBits, Events, Message, MessageReplyOptions, OmitPartialGroupDMChannel, Partials } from 'discord.js';
-import { FunctionCallingConfigMode, GoogleGenAI } from '@google/genai';
+import { FunctionCallingConfigMode, GoogleGenAI, Part } from '@google/genai';
 import { buildPrompt, MESSAGE_HISTORY_LIMIT } from './prompt';
 import { parseFlags, BotFlags } from './flags';
 import { handleServerConfigCommand } from './commands';
@@ -10,8 +10,10 @@ import { Research } from './research';
 import { PROPOSE_DEEP_RESEARCH, proposalFromArgs, RESEARCH_DECLARATIONS, ResearchTool } from './researchTool';
 import { replyCards } from './cards';
 import { StatsCardTool } from './statsCardTool';
+import { ConversationImages, fetchRepliedTo, hasImages, ViewImageTool } from './images';
 import { splitMessage } from './split';
-import { newTrace, reduceStoredDmTraces, saveTrace, traced, Trace } from './trace';
+import { generateAnswer } from './generate';
+import { newTrace, reduceStoredDmTraces, addTokens, saveTrace, traced, Trace } from './trace';
 import { BUILD_ID } from './version';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -102,12 +104,6 @@ if (!osrsTool) {
   console.log('OSRS tools disabled: osrs_mcp_url / osrs_mcp_token not set in config.json');
 }
 
-// Upper bound on rounds of tool calls per reply. Wiki pages are read a section at a time, so
-// research questions take several. Past this, Gemini answers with what it has.
-const MAX_TOOL_CALLS = 10;
-// Sent after the last round's results. Turning function calling off alone isn't enough: the
-// model still asks for another tool, with no text.
-const OUT_OF_TOOL_CALLS = 'You have no tool calls left. Answer now with what you have found, and say what you could not look up.';
 // Appended to the prompt for --research, where the only allowed move is the proposal tool
 const RESEARCH_BRIEF_INSTRUCTION =
   'The user asked for deep research with --research. Do not answer their question. Call ' +
@@ -195,14 +191,6 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     .replace(new RegExp(`<@!?${client.user?.id}>`, 'g'), '')
     .trim();
 
-  // If there's no message after the mention, send a default response. A message with no text at
-  // all (possible in a DM, or when replying to the bot) is an attachment, sticker or forwarded
-  // message, which the bot can't read.
-  if (!rawMessageContent) {
-    await reply(message.content.trim() ? 'Hello! How can I help you?' : "I can only read text. What would you like to ask?");
-    return;
-  }
-
   // Parse flags from the message
   const { flags, content: userMessageContent } = parseFlags(rawMessageContent);
   trace.flags = flags;
@@ -216,14 +204,20 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     return;
   }
 
-  // If there's no content after removing flags, send a default response
-  if (!userMessageContent) {
-    await reply('Hello! How can I help you?');
+  // A reply to a pending deep-research proposal confirms or cancels it
+  if (userMessageContent && await research.handleReply(message, userMessageContent, flags, trace)) return;
+
+  // If there's nothing to answer after removing the mention and flags, neither text nor an image
+  // here or in the message replied to, send a default response. A message with no text at all
+  // (possible in a DM, or when replying to the bot) is a sticker, forwarded message or some other
+  // attachment, which the bot can't read.
+  const repliedTo = await fetchRepliedTo(message);
+  if (!userMessageContent && !hasImages(message) && !hasImages(repliedTo)) {
+    await reply(message.content.trim()
+      ? 'Hello! How can I help you?'
+      : 'I can only read text and images (PNG, JPEG or WebP). What would you like to ask?');
     return;
   }
-
-  // A reply to a pending deep-research proposal confirms or cancels it
-  if (await research.handleReply(message, userMessageContent, flags, trace)) return;
 
   // Show typing indicator
   await message.channel.sendTyping();
@@ -244,7 +238,22 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
   const messageHistory = Array.from(previousMessages.values())
     .filter(msg => !msg.system && (!msg.author.bot || msg.author.id === client.user?.id))
     .reverse();
+  // If the message replies to one with images that isn't in there (too old, or another bot's), add
+  // it: those images are sent to Gemini, which needs to see where they came from
+  if (repliedTo && hasImages(repliedTo) && !messageHistory.some(msg => msg.id === repliedTo.id)) {
+    messageHistory.push(repliedTo);
+    messageHistory.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+  }
   trace.context = { limit: contextLimit, messages: messageHistory.length };
+
+  // Images in this message and the one it replies to go with the prompt. The others are only
+  // markers in it, and cost nothing unless Gemini opens one (--research allows no other tool).
+  // Replying to one of the bot's own cards often just continues the chat, so a card is sent only
+  // if the message has no text of its own, or for --research, where Gemini couldn't open it.
+  const sendOwnCards = !userMessageContent || flags.research;
+  const images = new ConversationImages(message, repliedTo, messageHistory, client.user?.id, sendOwnCards);
+  const canViewImages = images.hasUnsent && !flags.research;
+  if (images.count > 0) trace.images = { inConversation: images.count, sent: [] };
 
   // OSRS tools, unless the server can't be reached right now
   const osrs = osrsTool ? await osrsTool.ifAvailable() : null;
@@ -254,7 +263,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
 
   // Build the prompt for Gemini with message history
   // Pass the cleaned content (without flags) as an override
-  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs !== null, researchTool !== null);
+  const prompt = buildPrompt(message, messageHistory, client.user?.id, userMessageContent, osrs !== null, researchTool !== null, images, canViewImages);
 
   // Determine which model to use based on flags
   const model = flags.advanced ? GEMINI_MODEL_ADVANCED : GEMINI_MODEL_REGULAR;
@@ -277,7 +286,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     }
     const response = await genAI.models.generateContent({
       model: model,
-      contents: `${prompt}\n\n${RESEARCH_BRIEF_INSTRUCTION}`,
+      contents: [{ text: prompt }, ...await images.directParts(trace.images?.sent ?? []), { text: RESEARCH_BRIEF_INSTRUCTION }],
       config: {
         tools: [{ functionDeclarations: RESEARCH_DECLARATIONS }],
         toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.ANY, allowedFunctionNames: [PROPOSE_DEEP_RESEARCH] } },
@@ -285,6 +294,7 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
         automaticFunctionCalling: { disable: true },
       },
     });
+    addTokens(trace, response);
     const call = response.functionCalls?.find((c) => c.name === PROPOSE_DEEP_RESEARCH);
     trace.toolCalls = [{ name: PROPOSE_DEEP_RESEARCH, args: call?.args }];
     const proposal = call ? proposalFromArgs(call.args) : null;
@@ -303,44 +313,19 @@ async function handleMention(message: OmitPartialGroupDMChannel<Message>, trace:
     ...(osrs
       ? [traced(message.guild ? osrs : osrs.forDm(), trace), traced(new RsnTool(message.author.id), trace), traced(new StatsCardTool(), trace)]
       : []),
+    // Last, because it comes and goes with the conversation's images: the tools before it then
+    // stay the same start of the request, which is what Gemini can cache
+    ...(canViewImages && trace.images ? [traced(new ViewImageTool(images, trace.images.sent), trace)] : []),
   ];
 
-  // Call Gemini API
-  const response = await genAI.models.generateContent({
-    model: model,
-    contents: prompt,
-    config: tools.length > 0 ? { tools, automaticFunctionCalling: { maximumRemoteCalls: MAX_TOOL_CALLS } } : undefined,
-  });
-  const history = response.automaticFunctionCallingHistory;
+  const promptParts: Part[] = [{ text: prompt }, ...await images.directParts(trace.images?.sent ?? [])];
 
-  // Gemini proposed deep research: ask the user to confirm instead of posting an answer
+  // Gemini may propose deep research, which ends the exchange: the user is asked to confirm instead
+  // of getting an answer
+  const { text, history } = await generateAnswer(genAI, model, promptParts, tools, trace, () => !!researchTool?.proposal);
   if (researchTool?.proposal) {
     await research.propose(message, researchTool.proposal, flags, trace);
     return;
-  }
-
-  // If Gemini was still calling tools when the rounds ran out, the SDK returns that last call
-  // (already run, its result never sent back) and there is no text. Send the results and ask
-  // for an answer with tools off.
-  let text: string | undefined;
-  if (tools.length > 0 && response.functionCalls?.length) {
-    console.log(`Tool call limit (${MAX_TOOL_CALLS}) reached; asking for an answer without tools`);
-    trace.toolLimitReached = true;
-    const final = await genAI.models.generateContent({
-      model: model,
-      contents: [
-        ...(history ?? [{ role: 'user', parts: [{ text: prompt }] }]),
-        { role: 'user', parts: [{ text: OUT_OF_TOOL_CALLS }] },
-      ],
-      config: {
-        tools,
-        toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } },
-        automaticFunctionCalling: { disable: true },
-      },
-    });
-    text = final.text;
-  } else {
-    text = response.text;
   }
   trace.response = text;
 

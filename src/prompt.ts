@@ -1,4 +1,5 @@
 import { Message } from 'discord.js';
+import { ConversationImages } from './images';
 import { getServerSetting, getUserRsn } from './serverConfig';
 
 // Number of previous messages to include as context
@@ -76,9 +77,10 @@ function isFlagEnabled(message: Message, flagName: string): boolean {
  * Formats a Discord message for inclusion in the prompt context.
  * @param message - The Discord message to format
  * @param botUserId - The user ID of the bot itself
+ * @param images - The conversation's images, whose markers follow the text
  * @returns A formatted string representation of the message
  */
-function formatMessage(message: Message, botUserId: string | undefined): string {
+function formatMessage(message: Message, botUserId: string | undefined, images?: ConversationImages): string {
   let author: string;
   if (botUserId && message.author.id === botUserId) {
     author = '_YOU_';
@@ -88,7 +90,7 @@ function formatMessage(message: Message, botUserId: string | undefined): string 
     author = message.author.username;
   }
   const content = replaceMentions(message, botUserId);
-  return `${author}: ${content}`;
+  return `${author}: ${content}${images?.markers(message.id) ?? ''}`;
 }
 
 /**
@@ -126,6 +128,8 @@ function knownRsns(currentMessage: Message, messageHistory: Message[], botUserId
  * @param contentOverride - Optional content to use instead of the message's content (e.g., after removing flags)
  * @param osrsTools - Whether the Old School RuneScape lookup tools are available for this reply
  * @param researchTool - Whether Gemini may propose a deep-research run for this reply
+ * @param images - The images in the conversation, shown as markers
+ * @param viewImageTool - Whether Gemini can open the images that aren't sent with the prompt
  * @returns A formatted prompt string for Gemini
  *
  * In a server the bot was mentioned in a channel conversation; in a DM it is a one-to-one
@@ -137,7 +141,9 @@ export function buildPrompt(
   botUserId: string | undefined,
   contentOverride?: string,
   osrsTools = false,
-  researchTool = false
+  researchTool = false,
+  images?: ConversationImages,
+  viewImageTool = false
 ): string {
   const isDm = !currentMessage.guild;
 
@@ -180,29 +186,34 @@ messages at the end):
   let historySection = '';
   if (messageHistory.length > 0) {
     const formattedHistory = messageHistory
-      .map(msg => formatMessage(msg, botUserId))
+      .map(msg => formatMessage(msg, botUserId, images))
       .join('\n');
     historySection = formattedHistory + '\n\n';
   }
 
   // Format the current message with mentions replaced
   // Use content override if provided (e.g., after removing flags)
-  const messageToFormat = contentOverride
+  const messageToFormat = contentOverride !== undefined
     ? ({ ...currentMessage, content: contentOverride } as Message)
     : currentMessage;
 
   // Get the message content with mentions replaced
   const messageContent = replaceMentions(messageToFormat, botUserId);
+  // With no text, the message is only answered when there is an image in it or in the one it
+  // replies to, so that image is the subject
+  const messageImages = (images?.markers(currentMessage.id) ?? '') + (messageContent
+    ? ''
+    : `\n(They wrote no text. They want your response to the attached image, so talk about what it shows.)`);
 
   // Build the current message section
   const currentMessageSection = (isDm
-    ? `${authorName} has just sent you this message: "${messageContent}"
+    ? `${authorName} has just sent you this message: "${messageContent}"${messageImages}
 
 Please respond naturally, taking into account the conversation so far. You are
 talking to ${authorName} alone, so respond directly to them.
 `
     : `You have been tagged/mentioned by ${authorName}.
-Their message is: "${messageContent}"
+Their message is: "${messageContent}"${messageImages}
 
 Please respond naturally as a participant in this conversation, continuing the
 discussion organically. Take into account the full conversation context and respond
@@ -254,6 +265,20 @@ knowledge such as drop rates, quest requirements, item stats or training methods
 Wiki instead of answering from memory, and say which page the answer came from.`
     : '';
 
+  const imagesSection = images && images.count > 0
+    ? `
+
+IMAGES:
+"[image N: file name]" after a message marks an image posted with it.${
+  images.hasDirect ? ' The ones\nyou were given are attached below, labelled with their numbers.' : ''}${
+  viewImageTool
+    ? `
+You have not seen any of the others. If your answer depends on what one shows, open it with
+view_image first; otherwise leave it alone, because each one costs money.`
+    : images.hasUnsent ? '\nYou have not seen any of the others.' : ''}
+Never guess what an image you haven't seen shows.`
+    : '';
+
   const researchSection = researchTool
     ? `
 
@@ -303,6 +328,6 @@ ${sanitizePersonality(personality)}
     : '';
 
   // Combine all sections
-  return systemPrompt + historySection + currentMessageSection + osrsToolsSection + researchSection + runescapeSection + personalitySection;
+  return systemPrompt + historySection + currentMessageSection + imagesSection + osrsToolsSection + researchSection + runescapeSection + personalitySection;
 }
 
