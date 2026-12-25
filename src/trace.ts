@@ -1,8 +1,9 @@
-import { CallableTool, FunctionCall, Part, Tool } from '@google/genai';
+import { CallableTool, FunctionCall, GenerateContentResponse, Part, Tool } from '@google/genai';
 import { Message } from 'discord.js';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { BotFlags } from './flags';
+import { ImageTrace } from './images';
 
 // One JSON file per message the bot handles (a mention in a server, or a DM), named by the
 // message's ID, so a bug report only needs a message link. Only the newest MAX_TRACES are kept.
@@ -35,6 +36,9 @@ export interface Trace {
   command?: boolean;
   model?: string;
   prompt?: string;
+  // Images Gemini could have seen, and the ones it was sent (not the images themselves)
+  images?: { inConversation: number; sent: ImageTrace[] };
+  tokens?: TokenUsage;
   toolCalls?: ToolCall[];
   // Gemini wanted more tool calls than allowed, and was asked to answer without them
   toolLimitReached?: boolean;
@@ -46,6 +50,30 @@ export interface Trace {
   error?: string;
   // Deep research: what this mention did about it (the run itself is in researchJobs.json)
   research?: ResearchTrace;
+}
+
+/**
+ * Tokens of the last Gemini request for a reply. Each round of tool calls is a request of its
+ * own that resends everything before it, and the SDK reports only the last, so a reply that used
+ * tools cost more than this.
+ */
+export interface TokenUsage {
+  prompt?: number;
+  // The part of the prompt that was images
+  images?: number;
+  output?: number;
+  thoughts?: number;
+}
+
+export function tokenUsage(response: GenerateContentResponse): TokenUsage | undefined {
+  const usage = response.usageMetadata;
+  if (!usage) return undefined;
+  return {
+    prompt: usage.promptTokenCount,
+    images: usage.promptTokensDetails?.find((d) => d.modality === 'IMAGE')?.tokenCount,
+    output: usage.candidatesTokenCount,
+    thoughts: usage.thoughtsTokenCount,
+  };
 }
 
 export interface ResearchTrace {
@@ -82,6 +110,9 @@ export interface DmTrace {
   context?: { limit: number; messages: number };
   command?: boolean;
   model?: string;
+  // Counts only: a file name is part of the conversation
+  images?: { inConversation: number; sent: number; failed: number };
+  tokens?: TokenUsage;
   // Tool names in the order they ran
   toolCalls?: string[];
   toolLimitReached?: boolean;
@@ -109,6 +140,12 @@ export function withoutContent(trace: Trace): DmTrace {
     context: trace.context,
     command: trace.command,
     model: trace.model,
+    images: trace.images && {
+      inConversation: trace.images.inConversation,
+      sent: trace.images.sent.filter((image) => !image.error).length,
+      failed: trace.images.sent.filter((image) => image.error).length,
+    },
+    tokens: trace.tokens,
     toolCalls: Array.isArray(trace.toolCalls)
       ? trace.toolCalls.map((call) => (typeof call?.name === 'string' ? call.name : ''))
       : undefined,
