@@ -13,7 +13,7 @@ const UNAVAILABLE = 'The Old School RuneScape data service is unavailable right 
 
 // What failed, without the error's text: its class, its code (a JSON-RPC code or an HTTP status)
 // and the code of its cause (ECONNREFUSED and the like)
-function failureCodes(error: unknown): string {
+export function failureCodes(error: unknown): string {
   if (!(error instanceof Error)) return 'error';
   const code = (error as { code?: unknown }).code;
   const causeCode = (error as { cause?: { code?: unknown } }).cause?.code;

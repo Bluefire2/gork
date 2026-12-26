@@ -50,10 +50,33 @@ cp config.json.example config.json
   someone else's name. The name is per Discord user, the same in every server and DMs, and
   stored in `serverConfig.json` under `users`. Saved names of the people in the conversation
   are passed to Gemini.
+- `osrs_bot_url`, `osrs_bot_token` - Optional. rs-mcp's bot routes (`<rs-mcp URL>/bot`) and
+  their token, which is a different one from `osrs_mcp_token` because it reaches private data
+  (production: the `osrs-mcp-bot-api-tokens` secret). When both are set, people can link their
+  own RuneLite client and ask gork about their own bank and gear; see below.
+
+**Your own bank and gear:** `--link` makes gork DM you three settings for the
+[Group Ironmen Tracker](https://github.com/christoabrown/group-ironmen-tracker) RuneLite plugin
+(Plugin Hub; no group ironman account needed). Once your client has sent your bank, "what's in my
+bank?", "can I afford a whip?" or "what am I wearing?" work, in a DM or a server. `--linkStatus`
+shows what gork has, `--unlink` deletes your token and everything stored, and `--link` again
+replaces the token. How it stays yours (`src/linkCommands.ts`, `src/bankTool.ts`,
+`src/osrsLink.ts`):
+- No RuneScape login is involved. Your client is already logged in; the token only lets it
+  upload to rs-mcp, and can't read anything back.
+- The token is sent by DM even when you ask in a channel, and is never written to a trace or
+  the journal. rs-mcp stores only its hash.
+- Only you can ask about your bank. The tools Gemini gets (`get_my_bank`, `get_my_gear`) are
+  bound to the message author's Discord ID, which is not an argument, so no message can point
+  them at someone else. rs-mcp stores each user's data under their Discord ID.
+- If you ask in a server, the answer is in the channel like any other, but what the tools
+  returned is left out of that message's trace.
+- Whoever runs rs-mcp can read what is stored there (bank, inventory, worn gear, rune pouch,
+  quiver). The plugin also sends skills, position and HP, which rs-mcp discards.
 
 **Where gork answers:** in a server channel, any message that mentions the bot; in a DM, every
 message (no mention needed). DMs get the same features - flags like `--advanced`, the OSRS tools,
-`--setRsn` and `--version` - with the DM's own recent messages as context. Server settings
+`--setRsn`, `--link` and `--version` - with the DM's own recent messages as context. Server settings
 (`--setFlag`, `--setPersonality` and friends) belong to a server, so in a DM those commands get
 an explanation instead, and no server's personality or `runescape` mode applies. Deep research
 is refused in DMs because its daily limit is per server. Note that anyone who shares a server

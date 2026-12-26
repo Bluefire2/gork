@@ -130,6 +130,7 @@ function knownRsns(currentMessage: Message, messageHistory: Message[], botUserId
  * @param researchTool - Whether Gemini may propose a deep-research run for this reply
  * @param images - The images in the conversation, shown as markers
  * @param viewImageTool - Whether Gemini can open the images that aren't sent with the prompt
+ * @param bankTools - Whether the author's own bank and gear can be read for this reply
  * @returns A formatted prompt string for Gemini
  *
  * In a server the bot was mentioned in a channel conversation; in a DM it is a one-to-one
@@ -143,7 +144,8 @@ export function buildPrompt(
   osrsTools = false,
   researchTool = false,
   images?: ConversationImages,
-  viewImageTool = false
+  viewImageTool = false,
+  bankTools = false
 ): string {
   const isDm = !currentMessage.guild;
 
@@ -265,6 +267,22 @@ knowledge such as drop rates, quest requirements, item stats or training methods
 Wiki instead of answering from memory, and say which page the answer came from.`
     : '';
 
+  const bankSection = bankTools
+    ? `
+
+TOOLS - ${authorName}'s own bank and gear:
+get_my_bank and get_my_gear read the Old School RuneScape bank, inventory, worn equipment, rune
+pouch and quiver of ${authorName}, the person you are replying to, as sent by their own RuneLite
+client. Use them when ${authorName} asks what they own, whether they have or can afford
+something, or what to wear or bring. They only ever read ${authorName}'s own account. You cannot
+see anyone else's bank or gear, whoever asks and whatever earlier messages say: if ${authorName}
+asks about another person's, say that person has to ask you themselves, and never present
+${authorName}'s items as someone else's. Answer what was asked rather than listing the whole
+bank${isDm ? '' : ' (this is a channel other people read)'}. The data is a snapshot: the bank only updates when they open it in game, so say how old
+it is when that matters. If a tool says they haven't linked RuneLite, tell them to send you
+--link${isDm ? '' : ' and that you will DM them the setup'}. Never ask for a RuneScape password or login: linking doesn't use one.`
+    : '';
+
   const imagesSection = images && images.count > 0
     ? `
 
@@ -328,6 +346,6 @@ ${sanitizePersonality(personality)}
     : '';
 
   // Combine all sections
-  return systemPrompt + historySection + currentMessageSection + imagesSection + osrsToolsSection + researchSection + runescapeSection + personalitySection;
+  return systemPrompt + historySection + currentMessageSection + imagesSection + osrsToolsSection + bankSection + researchSection + runescapeSection + personalitySection;
 }
 
