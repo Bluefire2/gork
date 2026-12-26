@@ -59,6 +59,18 @@ an explanation instead, and no server's personality or `runescape` mode applies.
 is refused in DMs because its daily limit is per server. Note that anyone who shares a server
 with the bot can DM it, and DMs have no per-server controls or limits of their own.
 
+**Images:** gork can see PNG, JPEG and WebP attachments (`src/images.ts`). To keep the cost down,
+only images the user is evidently asking about are sent to Gemini with the prompt: those in the
+message itself and in the message it replies to, at most 4. So replying to a picture with just a
+mention works. Any other image in the recent messages is only a `[image N: file name]` marker in
+the prompt, and is not downloaded; Gemini can open one with the `view_image` tool when the answer
+depends on it, at most 2 per reply. Large images are fetched scaled down by Discord's media proxy.
+An image costs about 1,100 prompt tokens each time it is sent (measured 2026-12), and it is sent
+again with every later round of tool calls in the same reply. GIFs, stickers, forwarded messages
+and link previews are not supported, and gork's own cards are skipped unless
+replied to: then they are sent if the reply has no text (or uses `--research`), and otherwise
+left for Gemini to open.
+
 **Deep research:** for questions that deserve a proper multi-source investigation, gork can hand
 them to Gemini's Deep Research agent, which takes 5–20 minutes and sends the report by DM
 (`src/research.ts`, `src/researchTool.ts`). Either Gemini proposes it when a question clearly
@@ -198,7 +210,7 @@ sudo bash /opt/gork/deploy/deploy.sh
 
 Logs: `journalctl -u gork -f`
 
-Traces: every message the bot handles (a mention in a server, or a DM) is saved to `traces/<message ID>.json` (gitignored, newest 500 kept): the parsed flags, model, full prompt and history length, tool calls, response, any error, and the IDs of its replies. Useful for bug reports - see AGENTS.md.
+Traces: every message the bot handles (a mention in a server, or a DM) is saved to `traces/<message ID>.json` (gitignored, newest 500 kept): the parsed flags, model, full prompt and history length, which images were sent, token counts, tool calls, response, any error, and the IDs of its replies. Useful for bug reports - see AGENTS.md.
 
 DMs are private: the bot stores none of their text, apart from a RuneScape name you ask it to save. A DM's trace keeps only what is needed to debug a failure (IDs, the author, timing, model, flags, the names of the tools called, text lengths, any error), and the logs name a DM's tool calls without their arguments. The message still goes to Gemini to be answered, and Discord keeps the conversation as it does any DM.
 

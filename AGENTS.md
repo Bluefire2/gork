@@ -39,6 +39,8 @@ The external IP is ephemeral; nothing depends on it.
    - `--version` shows the `BUILD_ID` from `src/version.ts` at the deployed commit
    - one normal message and one with `--advanced` both get answers
    - a DM to the bot (no mention) gets an answer
+   - if the change touched images: a mention with an image attached (one over 2048 px, to cover
+     the scaled download) and a mention replying to an image both get answers about the image
    - if the change touched traces or logging: after that DM, this prints nothing (it lists DM
      traces that are not in the reduced form):
      `sudo grep -rlZ '^  "guild": null' /opt/gork/traces | sudo xargs -0 -r grep -L '"private": true'`
@@ -62,13 +64,16 @@ guild/channel/author, parsed flags, model, the **full prompt** (which
 includes the channel history as the bot saw it) and how many history messages it used, each
 tool call as it ran (so calls before a failed Gemini request are kept) with long strings truncated,
 whether the tool-call limit was reached,
+the images in the conversation and which were sent to Gemini and why (`images`; never the image
+itself), the token counts of all its Gemini requests together (`tokens`),
 the response, which image cards were attached (`cards`; a stats card needs Gemini to have
 called `show_stats_card`), any error with its stack, and the IDs of the bot's reply messages.
 
 **A DM is private, so its trace holds no text.** It has `"guild": null` and `"private": true`,
 and keeps only: build ID, time and duration, channel and message IDs, the author (tag and ID),
 flags, model, whether a command answered, how many history messages were used, the *names* of
-the tools called, whether the tool-call limit was reached, how many cards were attached, a
+the tools called, how many images there were, were sent and failed to load, token counts, whether
+the tool-call limit was reached, how many cards were attached, a
 deep-research refusal, any error with its stack, the reply IDs, and the lengths (`chars`) of the
 message, prompt and response. The message, prompt, response and tool arguments and results are
 never written. So a DM bug report tells you what the bot did and where it failed, not what was
